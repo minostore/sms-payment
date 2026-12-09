@@ -5,7 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
 /**
- * مسؤول عن حفظ وقراءة إعدادات الربط مع تليجرام وقائمة مزودي الخدمة (فلاتر المرسلين)
+ * مسؤول عن حفظ وقراءة إعدادات الربط مع موقع فهمت وقائمة مزودي الخدمة (فلاتر المرسلين)
  * كل القيم بتتخزن محليًا على الجهاز فقط (SharedPreferences)
  */
 object Prefs {
@@ -18,9 +18,8 @@ object Prefs {
     private const val KEY_INGEST_URL = "ingest_url"
     private const val KEY_INGEST_SECRET = "ingest_secret"
 
-    // الموقع الافتراضي وكلمة السر (يجب أن تطابق PAYMENT_INGEST_SECRET في Vercel)
-    const val DEFAULT_INGEST_URL = "https://fahemny86.vercel.app/api/payments/ingest"
-    const val DEFAULT_INGEST_SECRET = "4f3fec63148da2afa2ebe9e0dcbe33d285038f11f286f3c3"
+    /** النطاق الرسمي للمنصة. أي رابط تاني (زي النطاقات القديمة) مش مضمون. */
+    const val DEFAULT_INGEST_URL = "https://www.fahemt.online/api/payments/ingest"
 
     private val gson = Gson()
 
@@ -55,11 +54,17 @@ object Prefs {
         (prefs(context).getString(KEY_INGEST_URL, "") ?: "").ifBlank { DEFAULT_INGEST_URL }
 
     fun setIngestUrl(context: Context, value: String) {
-        prefs(context).edit().putString(KEY_INGEST_URL, value.trim()).apply()
+        // بنحفظ الرابط مطبَّع عشان الإرسال والاستعلام يمشوا على مسار الـ API الصح
+        prefs(context).edit().putString(KEY_INGEST_URL, IngestUrl.normalizeIngest(value)).apply()
     }
 
+    /**
+     * كلمة سر الربط. **لا توجد أي قيمة مكتوبة في الكود.**
+     * المستخدم بيدخلها من شاشة الإعدادات، أو توصل وقت البناء من متغير بيئة
+     * (SMSPAYMENT_INGEST_SECRET) لبناء نسخة موزّعة جاهزة — وبرضه مش بتتكتب في المستودع.
+     */
     fun getIngestSecret(context: Context): String =
-        (prefs(context).getString(KEY_INGEST_SECRET, "") ?: "").ifBlank { DEFAULT_INGEST_SECRET }
+        (prefs(context).getString(KEY_INGEST_SECRET, "") ?: "").ifBlank { BuildConfig.INGEST_SECRET }
 
     fun setIngestSecret(context: Context, value: String) {
         prefs(context).edit().putString(KEY_INGEST_SECRET, value.trim()).apply()
