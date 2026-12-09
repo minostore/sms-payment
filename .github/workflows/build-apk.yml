@@ -44,6 +44,10 @@ jobs:
         with:
           gradle-version: '8.4'
 
+      # الاختبارات بتشتغل قبل أي خطوة توقيع، عشان تشتغل على forks/PRs من غير أسرار
+      - name: Run unit tests
+        run: gradle test
+
       # مفتاح التوقيع بييجي من Secrets (base64) — ممنوع يكون في المستودع
       - name: Prepare signing keystore
         env:
@@ -56,9 +60,6 @@ jobs:
           KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
           echo "SMSPAYMENT_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-
-      - name: Run unit tests
-        run: gradle test
 
       - name: Build signed release APK
         env:
