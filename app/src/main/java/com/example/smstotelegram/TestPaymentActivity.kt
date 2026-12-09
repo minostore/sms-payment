@@ -1,5 +1,6 @@
 package com.example.smstotelegram
 
+import android.app.AlertDialog
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
@@ -11,8 +12,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * صفحة اختبار مستقلة: ترسل عملية دفع تجريبية لموقع فهمني، وإذا طابقت طلبًا معلّقًا
- * (نفس المبلغ ونفس رقم الدفع) يؤكده الموقع تلقائيًا.
+ * صفحة اختبار مستقلة: ترسل عملية دفع تجريبية لموقع فهمت.
+ * الرسالة بتتعلّم بـ test = true في البودي، عشان السيرفر ما يحسبهاش عملية دفع حقيقية.
  */
 class TestPaymentActivity : AppCompatActivity() {
 
@@ -33,11 +34,10 @@ class TestPaymentActivity : AppCompatActivity() {
     }
 
     private fun send() {
-        // لازم نفس الرقم الذي أدخلته في الطلب ونفس المبلغ المطلوب (أي رقم وأي مبلغ، حسب طلبك أنت)
         val from = binding.etFrom.text.toString().trim()
         val amount = binding.etAmount.text.toString().trim()
         if (from.isBlank() || amount.isBlank()) {
-            showResult("اكتب نفس الرقم الذي أدخلته في الطلب والمبلغ المطلوب", R.color.result_err)
+            showResult("اكتب رقم المُحوِّل والمبلغ المطلوب للاختبار", R.color.result_err)
             return
         }
         val txId = binding.etTxId.text.toString().trim().ifBlank { "TEST" + (100000..999999).random() }
@@ -52,14 +52,31 @@ class TestPaymentActivity : AppCompatActivity() {
             append("مزود الخدمة: ${binding.spMethod.selectedItem}")
         }
 
-        binding.btnSend.isEnabled = false
-        showResult("جاري الإرسال للموقع...", R.color.result_info)
+        AlertDialog.Builder(this)
+            .setTitle("اختبار فقط")
+            .setMessage(
+                "الرسالة بتتبعت بعلامة اختبار للسيرفر، ومش المفروض تتحول لعملية دفع.\n" +
+                "لحد ما يتحدّث السيرفر بالعلامة دي، ممكن رقم ومبلغ طلب معلّق يتطابقوا فعليًا — " +
+                "فمتستخدمش رقم ومبلغ عميل حقيقي في الاختبار."
+            )
+            .setPositiveButton("إرسال الاختبار") { _, _ -> post(message) }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
 
-        TelegramSender.sendWithResult(this, message) { success, detail ->
+    private fun post(message: String) {
+        binding.btnSend.isEnabled = false
+        showResult("جاري الإرسال للموقع في وضع الاختبار...", R.color.result_info)
+
+        // test = true: علامة في البودي عشان السيرفر يستثنيها من مطابقة الطلبات
+        PaymentIngest.send(
+            Prefs.getIngestUrl(this), Prefs.getIngestSecret(this), message, test = true
+        ) { success, detail ->
             runOnUiThread {
                 binding.btnSend.isEnabled = true
                 when {
-                    success && (detail ?: "").startsWith("تم تأكيد") -> showResult(detail ?: "تم تأكيد الطلب ✅", R.color.result_ok)
+                    success && (detail ?: "").startsWith("تم تأكيد") ->
+                        showResult("$detail\n⚠️ اتأكد طلب حقيقي — بلّغ المطوّر فورًا", R.color.result_err)
                     success -> showResult(detail ?: "وصلت للموقع", R.color.result_warn)
                     else -> showResult("فشل الإرسال: ${detail ?: "خطأ غير معروف"}", R.color.result_err)
                 }

@@ -39,13 +39,34 @@ jobs:
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       # بنثبت إصدار Gradle متوافق مع Android Gradle Plugin 8.1.2
-      # (أحدث إصدار Gradle بيبقى غير متوافق ويسبب فشل زي ده)
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.4'
 
+      # الاختبارات بتشتغل قبل أي خطوة توقيع، عشان تشتغل على forks/PRs من غير أسرار
+      - name: Run unit tests
+        run: gradle test
+
+      # مفتاح التوقيع بييجي من Secrets (base64) — ممنوع يكون في المستودع
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::السر KEYSTORE_BASE64 غير مضبوط. ضيفه في Settings ← Secrets and variables ← Actions (base64 لملف الـ p12)."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          echo "SMSPAYMENT_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
       - name: Build signed release APK
+        env:
+          SMSPAYMENT_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SMSPAYMENT_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SMSPAYMENT_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SMSPAYMENT_INGEST_SECRET: ${{ secrets.PAYMENT_INGEST_SECRET }}
         run: gradle assembleRelease -PappVersionCode=${{ github.run_number }}
 
       - name: Upload APK artifact

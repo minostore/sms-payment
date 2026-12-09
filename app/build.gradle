@@ -7,6 +7,29 @@ plugins {
 // رقم الإصدار يأتي من GitHub Actions (رقم التشغيل) ليعرف التطبيق أن هناك تحديثًا
 def appVersionCode = (project.findProperty('appVersionCode') ?: '1').toInteger()
 
+// ---------------------------------------------------------------------------
+// الأسرار لا تُكتب في المستودع.
+// تُقرأ من متغيرات البيئة (في CI: GitHub Secrets) أو من local.properties على جهاز المطوّر.
+//   SMSPAYMENT_STORE_FILE      مسار ملف الـ keystore (p12)
+//   SMSPAYMENT_STORE_PASSWORD  كلمة سر الـ keystore
+//   SMSPAYMENT_KEY_ALIAS       اسم المفتاح
+//   SMSPAYMENT_KEY_PASSWORD    كلمة سر المفتاح
+//   SMSPAYMENT_INGEST_SECRET   (اختياري) سر الربط المدمج — الأفضل إن المستخدم يدخله في الإعدادات
+// ---------------------------------------------------------------------------
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def secretOf = { String key -> ((System.getenv(key) ?: localProps.getProperty(key) ?: '') as String).trim() }
+
+def storeFilePath = secretOf('SMSPAYMENT_STORE_FILE')
+def storePasswordValue = secretOf('SMSPAYMENT_STORE_PASSWORD')
+def keyAliasValue = secretOf('SMSPAYMENT_KEY_ALIAS')
+def keyPasswordValue = secretOf('SMSPAYMENT_KEY_PASSWORD')
+def hasSigningSecrets = storeFilePath && storePasswordValue && keyAliasValue && keyPasswordValue
+def ingestSecretValue = secretOf('SMSPAYMENT_INGEST_SECRET')
+
 android {
     namespace 'com.example.smstotelegram'
     compileSdk 34
@@ -17,26 +40,32 @@ android {
         targetSdk 34
         versionCode appVersionCode
         versionName "1.0.${appVersionCode}"
+
+        // فارغ افتراضيًا: كلمة السر تُدخل من شاشة الإعدادات (أو توصل وقت البناء من الـCI)
+        buildConfigField "String", "INGEST_SECRET", '"' + ingestSecretValue.replace('\\', '\\\\').replace('"', '\\"') + '"'
     }
 
-    // توقيع ثابت: لازم يكون نفس المفتاح في كل إصدار حتى يقبل أندرويد التحديث فوق النسخة المثبتة
+    // توقيع ثابت: لازم يكون نفس المفتاح في كل إصدار حتى يقبل أندرويد التحديث فوق النسخة المثبتة.
+    // المفتاح وكلماته مش موجودين في المستودع — بييجوا من الـCI Secrets.
     signingConfigs {
-        release {
-            storeFile file('release.p12')
-            storeType 'pkcs12'
-            storePassword 'qHZozc2Tt8JwH7WLdNWW'
-            keyAlias 'sms'
-            keyPassword 'qHZozc2Tt8JwH7WLdNWW'
+        if (hasSigningSecrets) {
+            release {
+                storeFile file(storeFilePath)
+                storeType 'pkcs12'
+                storePassword storePasswordValue
+                keyAlias keyAliasValue
+                keyPassword keyPasswordValue
+            }
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            if (hasSigningSecrets) signingConfig signingConfigs.release
         }
         debug {
-            signingConfig signingConfigs.release
+            if (hasSigningSecrets) signingConfig signingConfigs.release
         }
     }
 
@@ -51,6 +80,7 @@ android {
 
     buildFeatures {
         viewBinding true
+        buildConfig true
     }
 
     // لا نوقف بناء النسخة بسبب تحذيرات فحص الكود
@@ -59,6 +89,21 @@ android {
         abortOnError false
     }
 }
+
+// بناء نسخة release بدون مفتاح توقيع = نسخة مكسورة (أو مفتاح مكشوف في المستودع).
+// نخلي البناء يفشل برسالة واضحة بدل ما يطلع APK مش موقّع.
+tasks.register('checkSigningSecrets') {
+    doLast {
+        if (!hasSigningSecrets) {
+            throw new GradleException(
+                'بناء نسخة release يحتاج مفتاح التوقيع. اضبط SMSPAYMENT_STORE_FILE و ' +
+                'SMSPAYMENT_STORE_PASSWORD و SMSPAYMENT_KEY_ALIAS و SMSPAYMENT_KEY_PASSWORD ' +
+                '(في CI: Secrets، ومحليًا: local.properties). ممنوع وضع المفتاح أو كلماته في المستودع.'
+            )
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'checkSigningSecrets' }
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
@@ -72,6 +117,9 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 
+    // طابور إرسال دائم: يضمن إن عملية الدفع ما تضيعش لو النت أو الموقع وقع
+    implementation 'androidx.work:work-runtime-ktx:2.9.0'
+
     // تخزين الرسائل محليًا
     implementation 'androidx.room:room-runtime:2.6.1'
     implementation 'androidx.room:room-ktx:2.6.1'
@@ -80,6 +128,8 @@ dependencies {
     // لتخزين قائمة مزودي الخدمة كـ JSON
     implementation 'com.google.code.gson:gson:2.10.1'
 
-    // لإرسال طلبات HTTP بسيطة لتليجرام
+    // لإرسال طلبات HTTP بسيطة للموقع/تليجرام
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    testImplementation 'junit:junit:4.13.2'
 }

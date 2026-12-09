@@ -9,8 +9,11 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** نتيجة محاولة إرسال واحدة. retryable = يستحق إعادة المحاولة (شبكة أو خطأ 5xx). */
+data class IngestResult(val ok: Boolean, val retryable: Boolean, val detail: String)
+
 /**
- * يرسل نص رسالة التحويل مباشرة إلى موقع فهمني (POST /api/payments/ingest)
+ * يرسل نص رسالة التحويل مباشرة إلى موقع فهمت (POST /api/payments/ingest)
  * ليتم تأكيد الطلب تلقائيًا. تليجرام لا يمكن استخدامه لهذا الغرض لأن البوت
  * لا يستقبل الرسائل التي يرسلها هو بنفسه، فالـ webhook لا يُستدعى.
  *
@@ -27,73 +30,100 @@ object PaymentIngest {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /** callback(success, detail) — detail رسالة مشروحة تُعرض في الاختبار وفي سجل الأخطاء */
-    fun send(url: String, secret: String, text: String, callback: ((Boolean, String?) -> Unit)?) {
+    /**
+     * محاولة واحدة متزامنة — يستخدمها طابور الإرسال الدائم (PaymentOutboxWorker).
+     * الرابط بيتطبّع قبل الإرسال، فأي شكل من «رابط الموقع» بيروح على
+     * /api/payments/ingest بدل ما يروح على صفحة عادية ويرجع 405.
+     */
+    fun postOnce(rawUrl: String, secret: String, text: String, test: Boolean = false): IngestResult {
+        val url = IngestUrl.normalizeIngest(rawUrl)
         if (url.isBlank()) {
-            callback?.invoke(false, Explained("رابط الموقع غير مضبوط", "حقل «رابط الموقع» فارغ.", "الإعدادات ← رابط الموقع: https://fahemny86.vercel.app/api/payments/ingest").toText())
-            return
+            return IngestResult(false, false, Explained(
+                "رابط الموقع غير مضبوط", "حقل «رابط الاستقبال» فارغ.",
+                "الإعدادات ← رابط الاستقبال: https://www.fahemt.online/api/payments/ingest").toText())
         }
         if (secret.isBlank()) {
-            callback?.invoke(false, Explained("كلمة سر الربط غير مضبوطة", "حقل «كلمة السر» فارغ.", "الإعدادات ← كلمة السر: ضع نفس قيمة PAYMENT_INGEST_SECRET في Vercel.").toText())
-            return
+            return IngestResult(false, false, Explained(
+                "كلمة سر الربط غير مضبوطة", "حقل «كلمة السر» فارغ.",
+                "الإعدادات ← كلمة السر: ضع نفس قيمة PAYMENT_INGEST_SECRET في Vercel.").toText())
         }
-        attempt(url.trim(), secret.trim(), text, 1, callback)
-    }
-
-    private fun attempt(url: String, secret: String, text: String, n: Int, callback: ((Boolean, String?) -> Unit)?) {
         val request = try {
-            val body = JSONObject().put("text", text).toString().toRequestBody(JSON)
-            Request.Builder().url(url).header("x-ingest-secret", secret).post(body).build()
+            buildRequest(url, secret.trim(), text, test)
         } catch (e: Exception) {
             // رابط غير صالح كان يسبب انهيار التطبيق؛ الآن يظهر السبب
-            callback?.invoke(false, ErrorExplainer.fromException(e, url).toText())
-            return
+            return IngestResult(false, false, ErrorExplainer.fromException(e, url).toText())
         }
-
-        client.newCall(request).enqueue(object : okhttp3.Callback {
-            override fun onFailure(call: okhttp3.Call, e: IOException) {
-                Log.e(TAG, "فشل الاتصال بالموقع (محاولة $n): ${e.message}")
-                retryOrFail(url, secret, text, n, callback, ErrorExplainer.fromException(e, url))
-            }
-
-            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                val raw = response.use { it.body?.string() ?: "" }
+        return try {
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
-                    Log.e(TAG, "الموقع رفض الطلب: ${response.code} - $raw")
+                    Log.e(TAG, "الموقع رفض الطلب: ${response.code} - ${raw.take(200)}")
                     val (explained, retryable) = ErrorExplainer.fromHttp(response.code, raw, url)
-                    if (retryable) retryOrFail(url, secret, text, n, callback, explained)
-                    else callback?.invoke(false, explained.toText())
-                    return
+                    IngestResult(false, retryable, explained.toText())
+                } else {
+                    IngestResult(true, false, describeSuccess(raw))
                 }
-                val detail = try {
-                    val j = JSONObject(raw)
-                    when {
-                        j.optBoolean("ignored", false) -> "⚠️ المزود غير مضاف/غير مفعّل في لوحة التحكم: لم تتحول الرسالة لعملية دفع\nالمطلوب: لوحة الأدمن ← مراجعة عمليات الدفع ← «المزودون المقبولون» فعّل المزود، وتأكد أن اسم المزود في هذا التطبيق يطابق اسمه أو أحد ألقابه هناك."
-                        j.optBoolean("duplicateTx", false) -> "⚠️ رقم العملية مستخدم من قبل لنفس طريقة الدفع (عملية مكررة)"
-                        j.optBoolean("rejectedDuplicate", false) -> "⚠️ تم رفض الطلب: رقم العملية مستخدم من قبل (عملية مكررة)"
-                        j.optBoolean("duplicate", false) -> "الرسالة مرسلة من قبل (مكررة)"
-                        j.has("parseOk") && !j.optBoolean("parseOk", true) -> "⚠️ وصلت للموقع لكن لم يستطع قراءة (المبلغ/الرقم/الوقت)\nالسبب: صيغة الرسالة مختلفة عن المتوقعة.\nالمطلوب: أرسل نص الرسالة الأصلي للمطوّر ليضيف الصيغة."
-                        (j.optJSONArray("confirmed")?.length() ?: 0) > 0 -> {
-                            val order = j.optJSONArray("orders")?.optString(0) ?: ""
-                            if (order.isNotBlank()) "تم تأكيد الطلب تلقائيًا ✅ (رقم الطلب: $order)" else "تم تأكيد الطلب تلقائيًا ✅"
-                        }
-                        else -> "وصلت للموقع ولم يوجد طلب مطابق: تأكد أن المبلغ والرقم نفس الطلب، وأن وقت العملية ليس قبل الطلب بأكثر من 10 دقائق"
-                    }
-                } catch (e: Exception) { "وصلت للموقع" }
-                callback?.invoke(true, detail)
             }
-        })
+        } catch (e: IOException) {
+            Log.e(TAG, "فشل الاتصال بالموقع: ${e.javaClass.simpleName}")
+            IngestResult(false, true, ErrorExplainer.fromException(e, url).toText())
+        }
     }
 
-    private fun retryOrFail(url: String, secret: String, text: String, n: Int, callback: ((Boolean, String?) -> Unit)?, error: Explained) {
-        if (n >= MAX_ATTEMPTS) {
-            callback?.invoke(false, error.copy(cause = error.cause + " (فشلت $MAX_ATTEMPTS محاولات)").toText())
+    /**
+     * إرسال فوري مع إعادة محاولة قصيرة — لشاشة الاختبار فقط.
+     * رسائل الاستقبال الحقيقية بتمشي على الطابور الدائم (Outbox) مش على الدالة دي.
+     */
+    fun send(rawUrl: String, secret: String, text: String, test: Boolean = false, callback: ((Boolean, String?) -> Unit)?) {
+        val target = IngestUrl.normalizeIngest(rawUrl)
+        if (target.isBlank()) {
+            callback?.invoke(false, Explained(
+                "رابط الموقع غير مضبوط", "حقل «رابط الاستقبال» فارغ.",
+                "الإعدادات ← رابط الاستقبال: https://www.fahemt.online/api/payments/ingest").toText())
             return
         }
-        // انتظار تصاعدي ثم إعادة المحاولة (الرسالة نفسها لا تتكرر في الخادم لأنه يمنع التكرار)
         Thread {
-            try { Thread.sleep(3000L * n) } catch (e: InterruptedException) {}
-            attempt(url, secret, text, n + 1, callback)
+            var attempt = 1
+            while (true) {
+                val result = postOnce(target, secret, text, test)
+                if (result.ok || !result.retryable || attempt >= MAX_ATTEMPTS) {
+                    val detail = if (result.ok) result.detail
+                    else if (attempt >= MAX_ATTEMPTS) "${result.detail}\n(فشلت $MAX_ATTEMPTS محاولات)"
+                    else result.detail
+                    callback?.invoke(result.ok, detail)
+                    return@Thread
+                }
+                try { Thread.sleep(3000L * attempt) } catch (e: InterruptedException) { }
+                attempt++
+            }
         }.start()
     }
+
+    private fun buildRequest(url: String, secret: String, text: String, test: Boolean): Request {
+        val payload = JSONObject().put("text", text)
+        if (test) payload.put("test", true)
+        return Request.Builder()
+            .url(url)
+            .header("x-ingest-secret", secret)
+            .post(payload.toString().toRequestBody(JSON))
+            .build()
+    }
+
+    /** تفسير رد السيرفر الناجح إلى رسالة مفهومة للمستخدم. */
+    private fun describeSuccess(raw: String): String = try {
+        val j = JSONObject(raw)
+        when {
+            j.optBoolean("test", false) -> "🧪 وصلت للموقع في وضع الاختبار (لم تُحسب كعملية دفع)"
+            j.optBoolean("ignored", false) -> "⚠️ المزود غير مضاف/غير مفعّل في لوحة التحكم: لم تتحول الرسالة لعملية دفع\nالمطلوب: لوحة الأدمن ← مراجعة عمليات الدفع ← «المزودون المقبولون» فعّل المزود، وتأكد أن اسم المزود في هذا التطبيق يطابق اسمه أو أحد ألقابه هناك."
+            j.optBoolean("duplicateTx", false) -> "⚠️ رقم العملية مستخدم من قبل لنفس طريقة الدفع (عملية مكررة)"
+            j.optBoolean("rejectedDuplicate", false) -> "⚠️ تم رفض الطلب: رقم العملية مستخدم من قبل (عملية مكررة)"
+            j.optBoolean("duplicate", false) -> "الرسالة مرسلة من قبل (مكررة)"
+            j.has("parseOk") && !j.optBoolean("parseOk", true) -> "⚠️ وصلت للموقع لكن لم يستطع قراءة (المبلغ/الرقم/الوقت)\nالسبب: صيغة الرسالة مختلفة عن المتوقعة.\nالمطلوب: أرسل نص الرسالة الأصلي للمطوّر ليضيف الصيغة."
+            (j.optJSONArray("confirmed")?.length() ?: 0) > 0 -> {
+                val order = j.optJSONArray("orders")?.optString(0) ?: ""
+                if (order.isNotBlank()) "تم تأكيد الطلب تلقائيًا ✅ (رقم الطلب: $order)" else "تم تأكيد الطلب تلقائيًا ✅"
+            }
+            else -> "وصلت للموقع ولم يوجد طلب مطابق: تأكد أن المبلغ والرقم نفس الطلب، وأن وقت العملية ليس قبل الطلب بأكثر من 10 دقائق"
+        }
+    } catch (e: Exception) { "وصلت للموقع" }
 }

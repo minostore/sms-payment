@@ -34,34 +34,43 @@ class SmsReceiver : BroadcastReceiver() {
             return
         }
         val account = provider.recipientNumber
-        val amount = SmsParser.findAmount(body) ?: 0.0
+        val amount = SmsParser.findAmount(body)
         val transactionId = SmsParser.findTransactionId(body) ?: "غير متوفر"
         val fromNumber = SmsParser.findFromNumber(body) ?: sender
         val operationDate = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
             .format(Date(parts[0].timestampMillis))
 
-        // إرسال البيانات المطلوبة فقط إلى تيليجرام، بدون نص الرسالة الأصلي.
+        // إرسال البيانات المطلوبة فقط إلى الموقع، بدون نص الرسالة الأصلي.
         val formatted = buildString {
             append("رقم العملية: $transactionId\n")
-            append("المبلغ: ${formatAmount(amount)}\n")
+            append("المبلغ: ${amount?.let { formatAmount(it) } ?: "غير معروف"}\n")
             append("تاريخ العملية: $operationDate\n")
             append("من رقم: $fromNumber\n")
             append("مزود الخدمة: ${provider.name}")
             if (provider.method.isNotBlank()) append("\nطريقة الدفع: ${provider.method}")
         }
-        TelegramSender.send(appContext, formatted)
 
+        // goAsync قبل أي شغل: النظام ما يقتلش العملية قبل ما الرسالة تتخزن في الطابور
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 AppDatabase.getInstance(appContext).messageDao().insert(
                     MessageEntity(providerId = provider.id, providerName = provider.name, sender = sender,
-                        recipientNumber = account, amount = amount, body = body, timestamp = System.currentTimeMillis())
+                        recipientNumber = account, amount = amount ?: 0.0, body = body, timestamp = System.currentTimeMillis())
                 )
             } catch (e: Exception) {
                 ErrorLog.record(appContext, "حفظ الرسالة في قاعدة بيانات الهاتف",
                     Explained("تعذّر حفظ الرسالة محليًا", "خطأ في قاعدة بيانات التطبيق (مساحة ممتلئة أو ملف تالف).",
                         "حرّر مساحة على الهاتف، ولو تكرر امسح بيانات التطبيق وأعد إعداده. (الإرسال للموقع لا يتأثر)", "${e.javaClass.simpleName}: ${e.message}".take(200)),
+                    notify = true)
+            }
+            try {
+                // الطابور الدائم: الرسالة تتحفظ الأول، والإرسال يحصل منه، فما تضيعش لو النت/الموقع وقع
+                Outbox.enqueue(appContext, formatted)
+            } catch (e: Exception) {
+                ErrorLog.record(appContext, "إضافة العملية لطابور الإرسال",
+                    Explained("تعذّر تجهيز العملية للإرسال", "${e.javaClass.simpleName}: ${e.message}".take(200),
+                        "افتح التطبيق وابعت العملية من شاشة الاختبار، وأرسل التفاصيل للمطوّر.", "", warning = true),
                     notify = true)
             } finally {
                 pending.finish()

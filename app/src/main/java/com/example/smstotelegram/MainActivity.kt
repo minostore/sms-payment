@@ -26,6 +26,9 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // أي رسائل فاضلة في طابور الإرسال (نت قطع/الموقع وقع) تتحاول تاني أول ما التطبيق يفتح
+        Outbox.schedule(this)
+
         if (savedInstanceState == null) {
             showFragment(HomeFragment())
             // فحص التحديثات تلقائيًا عند فتح التطبيق

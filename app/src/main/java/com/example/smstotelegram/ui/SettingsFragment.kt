@@ -69,7 +69,10 @@ class SettingsFragment : Fragment() {
             if (!url.startsWith("https://") || secret.isBlank()) {
                 Toast.makeText(context, "اكتب رابط الموقع (يبدأ بـ https://) وكلمة السر", Toast.LENGTH_LONG).show()
             } else {
-                Prefs.setIngestUrl(context, url)
+                // التطبيع: رابط الموقع أو رابط الإندبوينت كامل → دايمًا مسار /api/payments/ingest
+                val normalized = com.example.smstotelegram.IngestUrl.normalizeIngest(url)
+                binding.etIngestUrl.setText(normalized)
+                Prefs.setIngestUrl(context, normalized)
                 Prefs.setIngestSecret(context, secret)
                 Toast.makeText(context, "تم حفظ إعدادات الموقع", Toast.LENGTH_SHORT).show()
                 startServiceIfConfigured()

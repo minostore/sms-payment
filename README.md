@@ -118,3 +118,21 @@
 الرسائل تُرسل الآن إلى `https://fahemny86.vercel.app/api/payments/ingest` مع الهيدر `x-ingest-secret`.
 تليجرام صار نسخة احتياطية للمراجعة فقط (اختياري).
 يجب أن تكون كلمة السر (`Prefs.DEFAULT_INGEST_SECRET` أو من شاشة الإعدادات) مطابقة لمتغير `PAYMENT_INGEST_SECRET` في Vercel.
+
+---
+
+## تحديثات مهمة (إصلاح خطأ 405 + أمان)
+
+- **رابط الاستقبال بيتطبّع تلقائيًا**: لو كتبت `https://www.fahemt.online` بس، التطبيق بيحوّله لـ
+  `https://www.fahemt.online/api/payments/ingest`. البوست على صفحة عادية كان بيرجع **405 Method Not Allowed**
+  وبتضيع العملية.
+- **طابور إرسال دائم (WorkManager + Room)**: كل عملية بتتخزن على الجهاز الأول، وبعدين تتكرر محاولة إرسالها
+  بفاصل متزايد (2، 4، 8 … دقيقة لحد 6 ساعات). لو النت قطع أو الموقع وقع، العملية ما تضيعش.
+- **كلمة السر مش في الكود**: بتُدخل من شاشة الإعدادات، أو توصل وقت البناء من متغير البيئة
+  `SMSPAYMENT_INGEST_SECRET` (اختياري).
+- **مفتاح التوقيع مش في المستودع**: البناء بيقرأ `SMSPAYMENT_STORE_FILE` و `SMSPAYMENT_STORE_PASSWORD`
+  و `SMSPAYMENT_KEY_ALIAS` و `SMSPAYMENT_KEY_PASSWORD` من متغيرات البيئة أو `local.properties`.
+  بناء `assembleRelease` بيفشل برسالة واضحة لو مش موجودين.
+- **أسرار GitHub Actions المطلوبة**: `KEYSTORE_BASE64` (base64 لملف الـ p12)، `KEYSTORE_PASSWORD`،
+  `KEY_ALIAS`، `KEY_PASSWORD`، واختياري `PAYMENT_INGEST_SECRET`.
+- **شاشة الاختبار**: بتبعت `test: true` في البودي، ولازم السيرفر يتجاهل الرسائل دي (باتش منفصل في منصة فهمت).
