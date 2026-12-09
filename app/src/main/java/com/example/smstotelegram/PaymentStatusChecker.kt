@@ -10,7 +10,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * الاستعلام عن حالة عملية من موقع فهمني (POST /api/payments/status بنفس سر الـ ingest).
+ * الاستعلام عن حالة عملية من موقع فهمت (POST /api/payments/status بنفس سر الـ ingest).
  * النتيجة: تمت / لم تتم / قيد التنفيذ / غير موجودة — اعتمادًا على سجلات المنصة، وعلى واجهة مزود الدفع الرسمية فقط إن كانت مضبوطة في الخادم.
  * عند الفشل: label = عنوان المشكلة، detail = السبب والمطلوب.
  */
@@ -19,17 +19,19 @@ object PaymentStatusChecker {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
-    fun statusUrl(context: Context): String {
-        val ingest = Prefs.getIngestUrl(context).trim()
-        return if (ingest.contains("/api/payments/ingest")) ingest.replace("/api/payments/ingest", "/api/payments/status")
-        else ingest.trimEnd('/') + "/api/payments/status"
-    }
+    /** رابط الاستعلام مشتق من نفس تطبيع رابط الاستقبال (IngestUrl). */
+    fun statusUrl(context: Context): String = IngestUrl.statusUrl(Prefs.getIngestUrl(context))
 
     /** callback(label, detail) على أي thread — الواجهة تتولى التحويل لـ UI thread */
     fun check(context: Context, txId: String, provider: String, callback: (ok: Boolean, label: String, detail: String) -> Unit) {
         val secret = Prefs.getIngestSecret(context).trim()
         if (txId.isBlank() || txId == "غير متوفر") { callback(false, "غير ممكن", "هذه الرسالة لا تحتوي على رقم عملية"); return }
+        if (secret.isBlank()) {
+            callback(false, "كلمة السر غير مضبوطة", "المطلوب: الإعدادات ← كلمة السر: ضع نفس قيمة PAYMENT_INGEST_SECRET في Vercel.")
+            return
+        }
         val url = statusUrl(context)
+        if (url.isBlank()) { callback(false, "رابط الموقع غير مضبوط", "المطلوب: الإعدادات ← رابط الاستقبال."); return }
         val req = try {
             val body = JSONObject().put("txId", txId).put("provider", provider).toString().toRequestBody(JSON)
             Request.Builder().url(url).header("x-ingest-secret", secret).post(body).build()
@@ -55,7 +57,7 @@ object PaymentStatusChecker {
                     val note = j.optJSONObject("details")?.optString("note").orEmpty()
                     callback(true, j.optString("label", "غير معروفة"), note)
                 } catch (e: Exception) {
-                    callback(false, "رد غير مفهوم من الموقع", "السبب: الموقع لم يرجع JSON (غالبًا الرابط لا يشير للموقع الصحيح).\nالمطلوب: راجع «رابط الموقع» في الإعدادات.\n${raw.take(120)}")
+                    callback(false, "رد غير مفهوم من الموقع", "السبب: الموقع لم يرجع JSON (غالبًا الرابط لا يشير للموقع الصحيح).\nالمطلوب: راجع «رابط الاستقبال» في الإعدادات.\n${raw.take(120)}")
                 }
             }
         })
