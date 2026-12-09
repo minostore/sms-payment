@@ -63,8 +63,22 @@ object Prefs {
      * المستخدم بيدخلها من شاشة الإعدادات، أو توصل وقت البناء من متغير بيئة
      * (SMSPAYMENT_INGEST_SECRET) لبناء نسخة موزّعة جاهزة — وبرضه مش بتتكتب في المستودع.
      */
-    fun getIngestSecret(context: Context): String =
-        (prefs(context).getString(KEY_INGEST_SECRET, "") ?: "").ifBlank { BuildConfig.INGEST_SECRET }
+    fun getIngestSecret(context: Context): String {
+        val saved = prefs(context).getString(KEY_INGEST_SECRET, "") ?: ""
+        val built = BuildConfig.INGEST_SECRET
+        // السر المحفوظ من نسخة قديمة ما يفضلش يتبعت لو النسخة الحالية جاية بسر مختلف،
+        // وإلا كل إرسال هياخد 401 من غير ما المستخدم يفهم السبب.
+        if (saved.isNotBlank() && built.isNotBlank() && saved != built) {
+            prefs(context).edit().remove(KEY_INGEST_SECRET).apply()
+            return built
+        }
+        return saved.ifBlank { built }
+    }
+
+    /** يمسح السر المحفوظ يدويًا (زرار في الإعدادات) عشان يترجع لسر النسخة الحالية. */
+    fun clearIngestSecret(context: Context) {
+        prefs(context).edit().remove(KEY_INGEST_SECRET).apply()
+    }
 
     fun setIngestSecret(context: Context, value: String) {
         prefs(context).edit().putString(KEY_INGEST_SECRET, value.trim()).apply()
