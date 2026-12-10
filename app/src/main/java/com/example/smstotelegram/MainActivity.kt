@@ -20,6 +20,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // التقاط أي انهيار وعرض سببه عند الفتح التالي
         ErrorLog.install(this)
+        // امسح أي خطأ محفوظ من تشغيل سابق قبل عرض أي حاجة
+        ErrorLog.startSession(this)
         ErrorLog.takePendingCrash(this)?.let {
             ErrorLog.record(this, it.where, Explained(it.title, it.cause, it.fix, it.technical))
         }
