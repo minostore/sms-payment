@@ -124,6 +124,23 @@ object ErrorLog {
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** لحظة بدء عملية التطبيق الحالية — أي خطأ أقدم منها يبقى من تشغيل سابق ومش بيتعرض. */
+    private val processStart = System.currentTimeMillis()
+
+    /**
+     * بيتنادى عند فتح التطبيق: بيمسح أي خطأ محفوظ من تشغيل سابق،
+     * فالواجهة ما تعرضش خطأ قديم (مثلاً من يوم 6 ديسمبر) كأنه حصل دلوقتي.
+     * الأخطاء اللي بتحصل في نفس التشغيل بتفضل ظاهرة.
+     */
+    fun startSession(context: Context) {
+        try {
+            val keep = all(context).filter { it.at >= processStart }
+            val out = JSONArray()
+            keep.forEach { out.put(toJson(it)) }
+            prefs(context).edit().putString(KEY, out.toString()).apply()
+        } catch (ignored: Throwable) { }
+    }
+
     /** يُستدعى مرة عند بدء أي عملية (Activity أو Receiver): يحفظ سبب الانهيار ليظهر عند الفتح التالي. */
     fun install(context: Context) {
         if (installed) return
@@ -162,7 +179,8 @@ object ErrorLog {
         return (0 until arr.length()).mapNotNull { fromJson(arr.optJSONObject(it)) }
     }
 
-    fun last(context: Context): ErrorEntry? = all(context).firstOrNull()
+    /** آخر خطأ من المحاولة/التشغيل الحالي بس — مش خطأ قديم محفوظ. */
+    fun last(context: Context): ErrorEntry? = all(context).firstOrNull { it.at >= processStart }
 
     /** انهيار سابق لم يُعرض بعد (يُعرض مرة واحدة ثم يُحذف) */
     fun takePendingCrash(context: Context): ErrorEntry? {
