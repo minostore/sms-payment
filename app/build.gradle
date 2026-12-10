@@ -103,7 +103,8 @@ tasks.register('checkSigningSecrets') {
         }
     }
 }
-tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn 'checkSigningSecrets' }
+// الفحص بيتعلّق ببناء نسخة الـrelease بس، عشان الاختبارات (gradle test) تشتغل من غير أسرار
+tasks.matching { it.name == 'assembleRelease' || it.name == 'bundleRelease' }.configureEach { dependsOn 'checkSigningSecrets' }
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
