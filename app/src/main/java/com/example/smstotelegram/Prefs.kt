@@ -60,20 +60,14 @@ object Prefs {
 
     /**
      * كلمة سر الربط. **لا توجد أي قيمة مكتوبة في الكود.**
-     * المستخدم بيدخلها من شاشة الإعدادات، أو توصل وقت البناء من متغير بيئة
-     * (SMSPAYMENT_INGEST_SECRET) لبناء نسخة موزّعة جاهزة — وبرضه مش بتتكتب في المستودع.
+     * اللي المستخدم بيدخله في الإعدادات هو اللي يتبعت دايمًا، وسر البناء
+     * (SMSPAYMENT_INGEST_SECRET) احتياطي بس لو الحقل فاضي.
      */
-    fun getIngestSecret(context: Context): String {
-        val saved = prefs(context).getString(KEY_INGEST_SECRET, "") ?: ""
-        val built = BuildConfig.INGEST_SECRET
-        // السر المحفوظ من نسخة قديمة ما يفضلش يتبعت لو النسخة الحالية جاية بسر مختلف،
-        // وإلا كل إرسال هياخد 401 من غير ما المستخدم يفهم السبب.
-        if (saved.isNotBlank() && built.isNotBlank() && saved != built) {
-            prefs(context).edit().remove(KEY_INGEST_SECRET).apply()
-            return built
-        }
-        return saved.ifBlank { built }
-    }
+    fun getIngestSecret(context: Context): String =
+        IngestSecret.resolve(
+            prefs(context).getString(KEY_INGEST_SECRET, "") ?: "",
+            BuildConfig.INGEST_SECRET,
+        )
 
     /** يمسح السر المحفوظ يدويًا (زرار في الإعدادات) عشان يترجع لسر النسخة الحالية. */
     fun clearIngestSecret(context: Context) {
