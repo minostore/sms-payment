@@ -1,7 +1,6 @@
 package com.example.smstotelegram
 
 import android.util.Log
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -70,14 +69,31 @@ object PaymentIngest {
             val raw = response.body?.string() ?: ""
             response.close()
             // السيرفر بيرد 301 على النطاق بدون www، وOkHttp بيحوّل البوست لـGET وقتها فيرجع 405.
-            // هنا بنعيد نفس الـPOST على العنوان الجديد بدل ما نوع الطلب يتغيّر.
-            if (IngestUrl.isRedirect(code) && !location.isNullOrBlank() && hops < 2) {
-                val next = target.toHttpUrlOrNull()?.resolve(location)
-                if (next != null) {
-                    target = next.toString()
-                    hops++
-                    continue
+            // هنا بنعيد نفس الـPOST على العنوان الجديد بدل ما نوع الطلب يتغيّر — بس بعد التحقق من الوجهة،
+            // لأن الطلب فيه السر وممنوع يروح لأي دومين تاني.
+            if (IngestUrl.isRedirect(code)) {
+                val loc = location
+                if (loc.isNullOrBlank()) {
+                    return IngestResult(false, false, Explained(
+                        "الموقع رد بتحويل بدون عنوان",
+                        "الرد $code مش بيقول رايح فين، فمش آمن نكمل.",
+                        "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
                 }
+                if (!IngestUrl.canFollowRedirect(hops)) {
+                    return IngestResult(false, false, Explained(
+                        "الموقع حوّل الطلب كذا مرة ورا بعض",
+                        "اتعدّت ${IngestUrl.MAX_REDIRECT_HOPS} تحويلات متتالية، وده مش طبيعي.",
+                        "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
+                }
+                val next = IngestUrl.allowedRedirect(target, loc)
+                    ?: return IngestResult(false, false, Explained(
+                        "الموقع حاول يحوّل الطلب لمكان غير مسموح",
+                        "وجهة التحويل ($code) مش HTTPS، أو مش على نطاق فهمت، أو مسارها مش تحت /api/payments — " +
+                            "والطلب فيه كلمة السر فما اتبعتش للوجهة دي.",
+                        "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
+                target = next
+                hops++
+                continue
             }
             if (code in 200..299) return IngestResult(true, false, describeSuccess(raw))
             Log.e(TAG, "الموقع رفض الطلب: $code - ${raw.take(200)}")
