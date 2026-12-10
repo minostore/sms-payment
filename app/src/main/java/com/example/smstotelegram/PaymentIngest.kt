@@ -1,6 +1,7 @@
 package com.example.smstotelegram
 
 import android.util.Log
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,26 +48,41 @@ object PaymentIngest {
                 "كلمة سر الربط غير مضبوطة", "حقل «كلمة السر» فارغ.",
                 "الإعدادات ← كلمة السر: ضع نفس قيمة PAYMENT_INGEST_SECRET في Vercel.").toText())
         }
-        val request = try {
+        val first = try {
             buildRequest(url, secret.trim(), text, test)
         } catch (e: Exception) {
             // رابط غير صالح كان يسبب انهيار التطبيق؛ الآن يظهر السبب
             return IngestResult(false, false, ErrorExplainer.fromException(e, url).toText())
         }
-        return try {
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string() ?: ""
-                if (!response.isSuccessful) {
-                    Log.e(TAG, "الموقع رفض الطلب: ${response.code} - ${raw.take(200)}")
-                    val (explained, retryable) = ErrorExplainer.fromHttp(response.code, raw, url)
-                    IngestResult(false, retryable, explained.toText())
-                } else {
-                    IngestResult(true, false, describeSuccess(raw))
+        var target = first.url.toString()
+        var hops = 0
+        while (true) {
+            val response = try {
+                client.newCall(buildRequest(target, secret.trim(), text, test)).execute()
+            } catch (e: IOException) {
+                Log.e(TAG, "فشل الاتصال بالموقع: ${e.javaClass.simpleName}")
+                return IngestResult(false, true, ErrorExplainer.fromException(e, target).toText())
+            } catch (e: Exception) {
+                return IngestResult(false, false, ErrorExplainer.fromException(e, target).toText())
+            }
+            val code = response.code
+            val location = response.header("Location")
+            val raw = response.body?.string() ?: ""
+            response.close()
+            // السيرفر بيرد 301 على النطاق بدون www، وOkHttp بيحوّل البوست لـGET وقتها فيرجع 405.
+            // هنا بنعيد نفس الـPOST على العنوان الجديد بدل ما نوع الطلب يتغيّر.
+            if (IngestUrl.isRedirect(code) && !location.isNullOrBlank() && hops < 2) {
+                val next = target.toHttpUrlOrNull()?.resolve(location)
+                if (next != null) {
+                    target = next.toString()
+                    hops++
+                    continue
                 }
             }
-        } catch (e: IOException) {
-            Log.e(TAG, "فشل الاتصال بالموقع: ${e.javaClass.simpleName}")
-            IngestResult(false, true, ErrorExplainer.fromException(e, url).toText())
+            if (code in 200..299) return IngestResult(true, false, describeSuccess(raw))
+            Log.e(TAG, "الموقع رفض الطلب: $code - ${raw.take(200)}")
+            val (explained, retryable) = ErrorExplainer.fromHttp(code, raw, target)
+            return IngestResult(false, retryable, explained.toText())
         }
     }
 
