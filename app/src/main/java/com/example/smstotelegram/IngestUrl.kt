@@ -1,5 +1,7 @@
 package com.example.smstotelegram
 
+import java.net.URI
+
 /**
  * تطبيع روابط استقبال الدفع.
  *
@@ -43,6 +45,40 @@ object IngestUrl {
     /** هل الرد تحويل؟ لازم يتعاد البوست على العنوان الجديد بنفس النوع، مش يتحوّل GET. */
     fun isRedirect(code: Int): Boolean =
         code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+
+    /** أقصى عدد تحويلات نتبعها. */
+    const val MAX_REDIRECT_HOPS = 2
+
+    /** الهوستات المسموح بها للتحويل — أي هوست تاني يترفض لأن الطلب فيه السر. */
+    private val ALLOWED_REDIRECT_HOSTS = setOf(OFFICIAL_HOST, OFFICIAL_APEX)
+
+    /** المسار المسموح للتحويل: لازم يفضل تحت /api/payments. */
+    private const val ALLOWED_REDIRECT_PATH = API_PAYMENTS
+
+    /** هل لسه مسموح نتبع تحويل تاني؟ */
+    fun canFollowRedirect(hops: Int): Boolean = hops < MAX_REDIRECT_HOPS
+
+    /**
+     * يتحقق من وجهة التحويل قبل إعادة إرسال الطلب.
+     *
+     * الطلب فيه سر الربط، فممنوع يتبعت لأي دومين تاني يطلبه السيرفر:
+     * لازم HTTPS، وهوست من نطاق فهمت بس، ومسار تحت /api/payments.
+     * يرجع العنوان المطلق المطبَّع لو الوجهة مسموحة، أو null لو مرفوضة.
+     */
+    fun allowedRedirect(currentUrl: String, location: String): String? {
+        if (location.isBlank()) return null
+        val target = try {
+            URI(currentUrl).resolve(location.trim())
+        } catch (e: Exception) {
+            return null
+        }
+        if (!"https".equals(target.scheme, true)) return null
+        val host = (target.host ?: return null).lowercase()
+        if (host !in ALLOWED_REDIRECT_HOSTS) return null
+        val path = target.rawPath ?: return null
+        if (!path.startsWith(ALLOWED_REDIRECT_PATH)) return null
+        return normalizeIngest(target.toString())
+    }
 
     /**
      * أي ?query أو #fragment كان بيخلي المسار يفضل "/" فالرابط بيتلزق بعدهم،
