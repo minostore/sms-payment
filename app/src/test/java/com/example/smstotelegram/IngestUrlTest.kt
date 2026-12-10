@@ -1,6 +1,8 @@
 package com.example.smstotelegram
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -81,5 +83,45 @@ class IngestUrlTest {
             "https://staging.example.com/api/payments/ingest",
             IngestUrl.normalizeIngest("https://staging.example.com")
         )
+    }
+
+    @Test
+    fun apexWithoutWwwGoesToWww() {
+        assertEquals(ingest, IngestUrl.normalizeIngest("https://fahemt.online"))
+        assertEquals(ingest, IngestUrl.normalizeIngest("https://fahemt.online/api/payments/ingest"))
+        assertEquals(status, IngestUrl.statusUrl("https://fahemt.online"))
+    }
+
+    @Test
+    fun queryStringIsDropped() {
+        assertEquals(ingest, IngestUrl.normalizeIngest("https://www.fahemt.online/?x=1"))
+        assertEquals(ingest, IngestUrl.normalizeIngest("$ingest?x=1"))
+    }
+
+    @Test
+    fun fragmentIsDropped() {
+        assertEquals(ingest, IngestUrl.normalizeIngest("https://www.fahemt.online/#dashboard"))
+    }
+
+    @Test
+    fun schemeLessHostGetsHttps() {
+        assertEquals(ingest, IngestUrl.normalizeIngest("www.fahemt.online"))
+        assertEquals(ingest, IngestUrl.normalizeIngest("fahemt.online"))
+    }
+
+    @Test
+    fun httpIsUpgradedToHttps() {
+        assertEquals(ingest, IngestUrl.normalizeIngest("http://www.fahemt.online"))
+    }
+
+    @Test
+    fun redirectCodesAreRecognised() {
+        assertTrue(IngestUrl.isRedirect(301))
+        assertTrue(IngestUrl.isRedirect(302))
+        assertTrue(IngestUrl.isRedirect(307))
+        assertTrue(IngestUrl.isRedirect(308))
+        assertFalse(IngestUrl.isRedirect(200))
+        assertFalse(IngestUrl.isRedirect(401))
+        assertFalse(IngestUrl.isRedirect(405))
     }
 }
